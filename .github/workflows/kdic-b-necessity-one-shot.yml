@@ -1,0 +1,92 @@
+name: KDIC B Necessity Public Challenge
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: kdic-b-necessity-public-one-shot
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    if: github.event.issue.number == 1 && github.event.comment.body == '/kdic-b-run-20260822'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KDIC_LATEST_MAIN: /tmp/kdic-latest-main
+      HF_HOME: ${{ runner.temp }}/hf-cache
+      SENTENCE_TRANSFORMERS_HOME: ${{ runner.temp }}/hf-cache
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - name: Report start
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({owner:context.repo.owner,repo:context.repo.repo,issue_number:1,body:`KDIC B public hosted run started: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`});
+
+      - name: Checkout isolated public evaluator
+        uses: actions/checkout@v4
+        with:
+          ref: eval/kdic-b-necessity-public-20260822
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache BGE model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hf-cache
+          key: kdic-bge-m3-ko-${{ runner.os }}-py312-v1
+
+      - name: Clone latest KDIC production source
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${KDIC_LATEST_MAIN}"
+          git clone --depth 1 --branch main https://github.com/likelion-8/kdic-crawler.git "${KDIC_LATEST_MAIN}"
+          git -C "${KDIC_LATEST_MAIN}" rev-parse HEAD | tee kdic_eval_results_upstream_sha.txt
+
+      - name: Install CPU evaluation dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.12.1
+          python -m pip install numpy==1.26.4 scikit-learn==1.7.2 sentence-transformers==5.6.0 transformers==5.13.1 huggingface-hub==1.22.0 rank_bm25==0.2.2 kiwipiepy==0.23.2 python-dotenv==1.2.2 langfuse==4.14.4 pydantic==2.13.4 pydantic-settings==2.14.2
+
+      - name: Run No-B vs 0.35 vs locked B12
+        shell: bash
+        run: |
+          set -euo pipefail
+          python kdic_eval/run_b_necessity_public_challenge.py
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kdic-b-necessity-public-${{ github.run_id }}
+          path: |
+            kdic_eval_results/
+            kdic_eval_results_upstream_sha.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Report final result
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            const p='kdic_eval_results/summary.json';
+            let body=`KDIC B public hosted run finished (${context.runId}).`;
+            if(fs.existsSync(p)) { const s=JSON.parse(fs.readFileSync(p,'utf8')); body += `\n\n\`\`\`json\n${JSON.stringify(s,null,2)}\n\`\`\``; }
+            else { body += '\n\nsummary.json was not produced; inspect run logs.'; }
+            body += `\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({owner:context.repo.owner,repo:context.repo.repo,issue_number:1,body});
