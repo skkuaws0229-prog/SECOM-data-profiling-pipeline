@@ -1,6 +1,9 @@
 name: KDIC B Necessity Public Challenge
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
   issue_comment:
     types: [created]
 
@@ -14,7 +17,9 @@ concurrency:
 
 jobs:
   evaluate:
-    if: github.event.issue.number == 1 && github.event.comment.body == '/kdic-b-run-20260822'
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref == 'eval/kdic-b-necessity-public-20260822') ||
+      (github.event_name == 'issue_comment' && github.event.issue.number == 1 && github.event.comment.body == '/kdic-b-run-20260822')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
